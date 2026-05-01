@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>reyfly simulator</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #050510; font-family: 'Segoe UI', sans-serif; user-select: none; touch-action: none; }
+        
+        #crash-screen {
+            display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: rgba(150, 0, 0, 0.9); color: white; z-index: 9999;
+            flex-direction: column; align-items: center; justify-content: center; text-align: center;
+        }
+
+        #mission-box {
+            position: absolute; top: 20px; left: 20px; background: rgba(0,0,0,0.85);
+            color: white; padding: 15px; border-radius: 8px; border-left: 5px solid #ffaa00; min-width: 250px; z-index: 10;
+        }
+        
+        #hud-bottom {
+            position: absolute; bottom: 15px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 20px; background: rgba(0,0,0,0.9); padding: 10px 30px; border-radius: 10px;
+            color: #00ff66; border: 1px solid #333; font-family: monospace; font-size: 16px;
+        }
+
+        .mobile-ui { display: none; }
+        @media (pointer: coarse) { .mobile-ui { display: block; } }
+        
+        .bank-btn { position: absolute; width: 70px; height: 70px; bottom: 40px; background: rgba(255,165,0,0.1); border: 3px solid #ffaa00; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; z-index: 20; }
+        #btn-q { left: 20px; } #btn-e { left: 100px; }
+        
+        #joy-base { position: absolute; bottom: 40px; left: 190px; width: 120px; height: 120px; background: rgba(255,255,255,0.1); border-radius: 50%; border: 2px solid rgba(255,255,255,0.3); touch-action: none; }
+        #joy-stick { position: absolute; top: 50%; left: 50%; width: 40px; height: 40px; background: rgba(255,255,255,0.4); border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+        
+        #thrust-ui { position: absolute; bottom: 40px; right: 20px; width: 60px; height: 200px; background: rgba(0,0,0,0.7); border: 2px solid #555; border-radius: 10px; display: flex; flex-direction: column; align-items: center; }
+        #t-slider { width: 10px; height: 130px; background: #222; margin: 10px 0; position: relative; border-radius: 5px; touch-action: none; }
+        #t-handle { position: absolute; width: 30px; height: 15px; background: #ffaa00; left: -10px; bottom: 0; border-radius: 3px; }
+    </style>
+</head>
+<body>
+
+    <div id="crash-screen">
+        <h1 style="font-size: 50px;">CRASHED</h1>
+        <button onclick="location.reload()" style="padding: 15px 30px; cursor: pointer; background: white; border: none; border-radius: 5px; font-weight: bold;">RESTART</button>
+    </div>
+
+    <div id="mission-box">
+        <div style="color: #ffcc00; font-size: 18px;">Sunset Explorer</div>
+        <button onclick="location.reload()" style="margin-top:10px; background:#e67e22; border:none; color:white; padding:5px 10px; border-radius:4px;">RESET</button>
+    </div>
+
+    <div id="hud-bottom">
+        <span>Speed: <b id="s-hud">0</b> kn</span>
+        <span>Altitude: <b id="a-hud">0</b> ft</span>
+    </div>
+
+    <div id="btn-q" class="bank-btn mobile-ui">Q</div>
+    <div id="btn-e" class="bank-btn mobile-ui">E</div>
+    <div id="joy-base" class="mobile-ui"><div id="joy-stick"></div></div>
+    <div id="thrust-ui" class="mobile-ui">
+        <div style="color:#aaa; font-size:10px; margin-top:5px;">THRUST</div>
+        <div id="t-slider"><div id="t-handle"></div></div>
+    </div>
+
+    <script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }</script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // --- SCENE ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xff7e5f); 
+        scene.fog = new THREE.FogExp2(0xfeb47b, 0.0001);
+        const camera = new THREE.PerspectiveCamera(70, window.innerWidth/window.innerHeight, 0.1, 50000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        scene.add(new THREE.AmbientLight(0xffd1a9, 0.5));
+        const sun = new THREE.DirectionalLight(0xffaa00, 1.2);
+        sun.position.set(2000, 500, -5000); 
+        scene.add(sun);
+
+        // --- WORLD ---
+        const colliders = [];
+        const ground = new THREE.Mesh(new THREE.PlaneGeometry(50000, 50000), new THREE.MeshStandardMaterial({color: 0x228B22}));
+        ground.rotation.x = -Math.PI/2; scene.add(ground);
+
+        const runway = new THREE.Mesh(new THREE.PlaneGeometry(120, 5000), new THREE.MeshStandardMaterial({color: 0x1a1a1a}));
+        runway.rotation.x = -Math.PI/2; runway.position.y = 0.05; scene.add(runway);
+        for(let i=0; i<20; i++) {
+            const l = new THREE.Mesh(new THREE.PlaneGeometry(4, 80), new THREE.MeshBasicMaterial({color: 0xffffff}));
+            l.rotation.x = -Math.PI/2; l.position.set(0, 0.1, -2200 + (i*240)); scene.add(l);
+        }
+
+        const bColors = [0xff4b2b, 0x12c2e9, 0xc471ed, 0xf64f59, 0x00f260, 0xFDC830];
+        for(let i=0; i<100; i++) {
+            const h = 200 + Math.random() * 800;
+            const w = 100 + Math.random() * 100;
+            const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), new THREE.MeshStandardMaterial({color: bColors[i%bColors.length]}));
+            let x = (Math.random()-0.5)*15000, z = (Math.random()-0.5)*15000;
+            if(Math.abs(x) < 800 && Math.abs(z) < 3000) x += 2000;
+            b.position.set(x, h/2, z);
+            scene.add(b); colliders.push(b);
+        }
+
+        // --- PLANE ---
+        const plane = new THREE.Group();
+        const pMat = new THREE.MeshStandardMaterial({color: 0xffffff});
+        const fus = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2, 30, 16), pMat);
+        fus.rotation.x = Math.PI/2; plane.add(fus);
+        const wings = new THREE.Mesh(new THREE.BoxGeometry(35, 0.5, 8), pMat);
+        wings.position.set(0, -0.5, 2); plane.add(wings);
+        const vTail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 9, 6), pMat);
+        vTail.position.set(0, 4.5, 12); vTail.rotation.x = -0.3; plane.add(vTail);
+        const hTail = new THREE.Mesh(new THREE.BoxGeometry(12, 0.4, 5), pMat);
+        hTail.position.set(0, 1, 13); plane.add(hTail);
+
+        const gear = new THREE.Group();
+        const wheelGeo = new THREE.CylinderGeometry(0.8, 0.8, 0.5, 12);
+        const wheelMat = new THREE.MeshStandardMaterial({color: 0x111111});
+        function addWheel(x, z) {
+            const w = new THREE.Mesh(wheelGeo, wheelMat);
+            w.rotation.z = Math.PI/2; w.position.set(x, -4, z); gear.add(w);
+        }
+        addWheel(0, -10); addWheel(-5, 3); addWheel(5, 3);
+        plane.add(gear);
+        scene.add(plane);
+        plane.position.set(0, 5, 2300);
+
+        // --- CONTROLS ---
+        let thrust = 0, vel = 0, isCrashed = false;
+        let joyX = 0, joyY = 0, dragJ = false;
+        let qDown = false, eDown = false;
+        const keys = {};
+
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        // Joystick Logic[cite: 1]
+        const joyBase = document.getElementById('joy-base');
+        const joyStick = document.getElementById('joy-stick');
+
+        joyBase.addEventListener('pointerdown', e => {
+            dragJ = true;
+            joyBase.setPointerCapture(e.pointerId);
+            handleJoy(e.clientX, e.clientY);
+        });
+        window.addEventListener('pointermove', e => { if(dragJ) handleJoy(e.clientX, e.clientY); });
+        window.addEventListener('pointerup', () => {
+            dragJ = false; joyX = 0; joyY = 0;
+            joyStick.style.left = '50%'; joyStick.style.top = '50%';
+        });
+
+        function handleJoy(x, y) {
+            let rect = joyBase.getBoundingClientRect();
+            let cx = rect.left + rect.width / 2;
+            let cy = rect.top + rect.height / 2;
+            joyX = Math.max(-1, Math.min(1, (x - cx) / 50));
+            joyY = Math.max(-1, Math.min(1, (y - cy) / 50));
+            joyStick.style.left = (50 + joyX * 40) + '%';
+            joyStick.style.top = (50 + joyY * 40) + '%';
+        }
+
+        // Thrust Slider
+        const tSlider = document.getElementById('t-slider');
+        tSlider.addEventListener('pointerdown', e => {
+            tSlider.setPointerCapture(e.pointerId);
+            handleThrust(e.clientY);
+        });
+        tSlider.addEventListener('pointermove', e => { if(e.buttons > 0) handleThrust(e.clientY); });
+        function handleThrust(y) {
+            let rect = tSlider.getBoundingClientRect();
+            let v = Math.max(0, Math.min(1, 1 - (y - rect.top) / rect.height));
+            thrust = v * 250;
+            document.getElementById('t-handle').style.bottom = (v * 100) + '%';
+        }
+
+        document.getElementById('btn-q').addEventListener('pointerdown', () => qDown = true);
+        document.getElementById('btn-q').addEventListener('pointerup', () => qDown = false);
+        document.getElementById('btn-e').addEventListener('pointerdown', () => eDown = true);
+        document.getElementById('btn-e').addEventListener('pointerup', () => eDown = false);
+
+        // --- LOOP ---
+        function animate() {
+            requestAnimationFrame(animate);
+            if (isCrashed) return;
+
+            let curT = (keys['Space']) ? 250 : thrust;
+            vel = THREE.MathUtils.lerp(vel, curT * 0.02, 0.01);
+            plane.translateZ(-vel);
+
+            if(vel > 0.4) {
+                let pInput = keys['KeyW'] ? 0.02 : (keys['KeyS'] ? -0.02 : -joyY * 0.03);
+                let yInput = keys['KeyA'] ? 0.02 : (keys['KeyD'] ? -0.02 : -joyX * 0.03);
+                let rInput = (keys['KeyQ'] || qDown) ? 0.04 : ((keys['KeyE'] || eDown) ? -0.04 : 0);
+                
+                plane.rotateX(pInput);
+                plane.rotateY(yInput);
+                plane.rotateZ(rInput);
+                plane.rotation.z *= 0.98; 
+            }
+
+            plane.position.y += vel * 2 * (plane.rotation.x + 0.01);
+            if(plane.position.y > 60) gear.scale.lerp(new THREE.Vector3(0,0,0), 0.05);
+            else gear.scale.lerp(new THREE.Vector3(1,1,1), 0.1);
+
+            if(plane.position.y < 4) {
+                if(plane.rotation.x < -0.2 || Math.abs(plane.rotation.z) > 0.3) {
+                    isCrashed = true; document.getElementById('crash-screen').style.display='flex';
+                }
+                plane.position.y = 4; plane.rotation.x = Math.max(0, plane.rotation.x);
+            }
+
+            const pBox = new THREE.Box3().setFromObject(plane);
+            for(let b of colliders) {
+                if(pBox.intersectsBox(new THREE.Box3().setFromObject(b))) {
+                    isCrashed = true; document.getElementById('crash-screen').style.display='flex';
+                }
+            }
+
+            document.getElementById('s-hud').innerText = Math.round(vel * 400);
+            document.getElementById('a-hud').innerText = Math.max(0, Math.round(plane.position.y * 3));
+
+            const cOffset = new THREE.Vector3(0, 10, 40).applyQuaternion(plane.quaternion);
+            camera.position.lerp(plane.position.clone().add(cOffset), 0.1);
+            camera.lookAt(plane.position);
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.onresize = () => {
+            camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        };
+    </script>
+</body>
+</html>
